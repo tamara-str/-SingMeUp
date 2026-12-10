@@ -7,7 +7,8 @@ import json
 import threading
 import time
 from classifier import classify
-from knowledge_base import find_answer
+from knowledge_base import find_candidates
+from ai_selector import select_candidate_id
 from event_log import log_event
 import booking
 
@@ -336,9 +337,6 @@ def handle_message(message: str, neural_service_available=True) -> str:
             f"Чтобы проверить ответ, напишите: «Проверить {request_id}»."
         )
 
-    if not neural_service_available:
-        log_event("question", "fallback")
-        return FALLBACK
 
     lowered = message.lower()
     booking_intent = any(
@@ -362,10 +360,30 @@ def handle_message(message: str, neural_service_available=True) -> str:
         log_event(category, "handed_to_human")
         return "Понимаю, что возникла проблема. Передаю обращение ответственному сотруднику."
 
-    answer = find_answer(message)
-    if answer:
+    candidates = find_candidates(message, limit=3)
+
+    if candidates and candidates[0]["score"] >= 0.55:
         log_event(category, "answered")
-        return answer
+        return candidates[0]["answer"]
+
+    if candidates and candidates[0]["score"] >= 0.20:
+        if not neural_service_available:
+            log_event("question", "fallback")
+            return FALLBACK
+
+        selected_id = select_candidate_id(message, candidates)
+
+        selected = next(
+            (item for item in candidates if item["id"] == selected_id),
+            None,
+        )
+
+        if selected is not None:
+            log_event(category, "ai_selected_faq")
+            return selected["answer"]
+
+        log_event("question", "fallback")
+        return FALLBACK
 
     if category == "request":
         return _start_booking()
